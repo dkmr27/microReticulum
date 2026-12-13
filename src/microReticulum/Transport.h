@@ -365,6 +365,9 @@ namespace RNS {
 		static void jobs();
 		// stamp generation + ready-stamp emission, pumped every loop tick
 		static void stamp_tick(uint64_t budget_ms = 0);
+		// Stamps are being searched for: a caller that sleeps between loop()
+		// calls can keep calling sooner meanwhile, so they are found sooner
+		inline static bool stamp_jobs_pending() { return !_stamp_jobs.empty(); }
 
 		// Queues a destination announce stamp for background
 		// generation. When the stamp is ready, the pending announce is
@@ -671,7 +674,10 @@ namespace RNS {
 			Bytes _prv;
 			Bytes _pub;
 			double _value = 0;
-			uint32_t _rounds = 0;
+			uint32_t _rounds = 0;            // in the last slice
+			uint64_t _attempts = 0;          // in all slices so far
+			uint64_t _mining_ms = 0;         // time spent mining in all slices
+			double _queued_at = 0;
 			double _timeout = 0;
 			Link _link;
 		};

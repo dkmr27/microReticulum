@@ -572,13 +572,22 @@ static std::vector<Bytes> rrptr_deferred_probes;
 						}
 
 						bool found = false;
+						uint64_t slice_start = OS::ltime();
 						if (job._key_mode) {
 							found = Cryptography::Stamps::mine_stamped_key(job._material, job._cost, should_stop, job._prv, job._pub, job._value, job._rounds);
 						}
 						else {
 							found = Cryptography::Stamps::mine_stamp(Cryptography::Stamps::stamp_workblock(job._material), job._cost, job._size, should_stop, job._stamp, job._value, job._rounds);
 						}
+						// Totals across slices, as _rounds covers only this one
+						job._attempts += job._rounds + (found ? 1 : 0);
+						job._mining_ms += OS::ltime() - slice_start;
 						if (found) {
+							INFOF("Stamp found for %s, value %.2f: %lu attempts in %lu ms of mining (%lu a second), %.0f s after it was queued",
+								job._destination_hash.toHex().c_str(), job._value, (unsigned long)job._attempts,
+								(unsigned long)job._mining_ms,
+								(unsigned long)(job._mining_ms ? job._attempts * 1000 / job._mining_ms : 0),
+								OS::time() - job._queued_at);
 							stamps_ready.push_back(job);
 							iter = _stamp_jobs.erase(iter);
 							continue;
@@ -1328,6 +1337,7 @@ TRACEF("path_request_conditions=%u", path_request_conditions);
 	job._cost = link.stamp_cost();
 	job._timeout = OS::time() + Type::Transport::LINK_STAMP_TIMEOUT;
 	job._link = link;
+	job._queued_at = OS::time();
 	_stamp_jobs.push_back(job);
 
 	DEBUGF("Queued stamped key generation with cost %f for link request to %s", job._cost, link.destination().hash().toHex().c_str());
@@ -1353,6 +1363,7 @@ TRACEF("path_request_conditions=%u", path_request_conditions);
 	job._material = material;
 	job._cost = destination.target_stamp_value();
 	job._size = Type::Identity::STAMPLENGTH;
+	job._queued_at = OS::time();
 	_stamp_jobs.push_back(job);
 
 	// Store the announce parameters for emission once the stamp is
@@ -4031,6 +4042,7 @@ will announce it.
 			job._cost = stamp_pr_value();
 			job._size = Type::Identity::STAMPLENGTH;
 			job._timeout = OS::time() + Type::Transport::PR_STAMP_TIMEOUT;
+			job._queued_at = OS::time();
 			_stamp_jobs.push_back(job);
 
 			PendingPR pending;
