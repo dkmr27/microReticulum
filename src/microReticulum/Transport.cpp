@@ -758,6 +758,8 @@ static std::vector<Bytes> rrptr_deferred_probes;
 			// Process announces needing retransmission
 			if (OS::time() > (_announces_last_checked + _announces_check_interval)) {
 				std::vector<Bytes> completed_announces;
+				// Rrptr patch: put back after the loop, which erasing would break
+				std::vector<std::pair<Bytes, AnnounceEntry>> rrptr_reinserted;
 				for (auto& [destination_hash, announce_entry] : _announce_table) {
 					if (announce_entry._retries > 0 && announce_entry._retries >= Type::Transport::LOCAL_REBROADCASTS_MAX) {
 						TRACEF("Completed announce processing for %s, local rebroadcast limit reached", destination_hash.toHex().c_str());
@@ -833,12 +835,8 @@ TRACEF("announce_destination: %s", announce_destination.hash().toHex().c_str());
 									//p Transport.announce_table[destination_hash] = held_entry
 									//_announce_table[destination_hash] = held_entry;
 									//_announce_table.insert_or_assign({destination_hash, held_entry});
-									_announce_table.erase(destination_hash);
-									// CBA ACCUMULATES
-									_announce_table.insert({destination_hash, held_entry});
+									rrptr_reinserted.emplace_back(destination_hash, held_entry);  // Rrptr patch
 									DEBUG("Reinserting held announce into table");
-									// CBA IMMEDIATE CULL
-									cull_announce_table();
 								}
 							}
 						}
@@ -848,6 +846,12 @@ TRACEF("announce_destination: %s", announce_destination.hash().toHex().c_str());
 				for (const auto& destination_hash : completed_announces) {
 					_announce_table.erase(destination_hash);
 				}
+				// Rrptr patch: the held announces, put back now the loop is done
+				for (const auto& [destination_hash, held_entry] : rrptr_reinserted) {
+					_announce_table.erase(destination_hash);
+					_announce_table.insert({destination_hash, held_entry});
+				}
+				if (!rrptr_reinserted.empty()) cull_announce_table();
 
 				_announces_last_checked = OS::time();
 			}
