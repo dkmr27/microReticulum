@@ -423,6 +423,7 @@ DestinationEntry empty_destination_entry;
 #if defined(ARDUINO)
 			microStore::set_time_offset(Utilities::OS::getTimeOffset() / 1000);
 #endif
+			_path_store.set_max_recs(_path_table_maxsize);  // Rrptr patch: before init() prunes
 			TRACE("Initializing path table store...");
 			_path_store.init(Utilities::OS::get_filesystem(), "./path_store/", false, _path_store_segment_size, _path_store_segment_count);
 			// If the filesystem is full then clear the path store since it's of no use full anyway
@@ -448,6 +449,7 @@ DestinationEntry empty_destination_entry;
 #if defined(ARDUINO)
 			microStore::set_time_offset(Utilities::OS::getTimeOffset() / 1000);
 #endif
+			Identity::_known_store.set_max_recs(Identity::_known_destinations_maxsize);  // Rrptr patch: before init() prunes
 			TRACE("Initializing known destinations store...");
 			Identity::_known_store.init(Utilities::OS::get_filesystem(), "./known_store/", false,
 				Identity::_known_store_segment_size, Identity::_known_store_segment_count);
