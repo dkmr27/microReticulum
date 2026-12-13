@@ -258,6 +258,9 @@ static const size_t PR_STAMP_CACHE_MAX = 64;
 
 DestinationEntry empty_destination_entry;
 
+// Rrptr patch: neighbour probes asked for while jobs() runs, sent after it
+static std::vector<Bytes> rrptr_deferred_probes;
+
 /*static*/ void Transport::start(const Reticulum& reticulum_instance) {
 	INFO("Transport starting...");
 	_owner = reticulum_instance;
@@ -1234,6 +1237,22 @@ TRACEF("path_request_conditions=%u", path_request_conditions);
 			link.tick_resources();
 		}
 	}
+
+#if RNS_NEIGHBOR_PROBING
+	// Rrptr patch: the neighbour probes asked for during jobs
+	if (!rrptr_deferred_probes.empty()) {
+		std::vector<Bytes> probes;
+		probes.swap(rrptr_deferred_probes);
+		for (const Bytes& neighbor_hash : probes) {
+			try {
+				_dispatch_neighbor_probe(neighbor_hash);
+			}
+			catch (const std::exception& e) {
+				ERRORF("Error while sending a neighbor probe: %s", e.what());
+			}
+		}
+	}
+#endif
 
 	// CBA send announce retransmission packets
 	for (auto& packet : outgoing) {
@@ -6200,6 +6219,13 @@ TRACEF("Transport::write_path_table: buffer size %lu bytes", Persistence::_buffe
 // for its proof via std::function handlers that capture neighbor_hash.
 /*static*/ bool Transport::_dispatch_neighbor_probe(const Bytes& neighbor_hash) {
 	TRACEF("Probing neighbor %s", neighbor_hash.toHex().c_str());
+	if (_jobs_running) {  // Rrptr patch: sending now would wait on jobs() forever
+		if (rrptr_deferred_probes.size() < 8 && std::find(rrptr_deferred_probes.begin(),
+				rrptr_deferred_probes.end(), neighbor_hash) == rrptr_deferred_probes.end()) {
+			rrptr_deferred_probes.push_back(neighbor_hash);
+		}
+		return true;
+	}
 	Identity neighbor_identity = Identity::recall(neighbor_hash);
 	if (!neighbor_identity) {
 		++_probes_skipped;
