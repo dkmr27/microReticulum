@@ -325,6 +325,18 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 			// request cost are carried in a trailing extension payload
 			// that is part of the signed app_data.
 			if (Type::Transport::STAMP_DESTINATIONS) {
+				// A destination created before the stamp store was opened (as
+				// Transport's remote management destination is) could not load
+				// its saved stamp then, so it is looked for again before mining
+				if (!stamp()) {
+					Bytes saved;
+					double saved_value = 0;
+					if (Identity::load_destination_stamp(_object->_hash, stamp_material(), Transport::stamp_destination_cost(), saved, saved_value)) {
+						_object->_stamp = saved;
+						_object->_stamp_value = saved_value;
+						DEBUGF("Loaded stamp with value %f for %s", saved_value, _object->_hash.toHex().c_str());
+					}
+				}
 				if (!stamp()) {
 					if (send) {
 						// Queue for background stamp generation and
