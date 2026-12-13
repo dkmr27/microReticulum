@@ -450,7 +450,9 @@ namespace RNS {
 		static void persist_blackhole();
 		static Bytes blackhole_list_handler(const Bytes& path, const Bytes& data, const Bytes& request_id, const Bytes& link_id, const Identity& remote_identity, double requested_at);
 		//static void request_path(const Bytes& destination_hash, const Interface& on_interface = {Type::NONE}, const Bytes& tag = {}, bool recursive = false);
-		static void request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag = {}, bool recursive = false);
+		// ext_payload: a path request stamp extension to send as it is, as when
+		// relaying another node's request; none means this node stamps its own
+		static void request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag = {}, bool recursive = false, const Bytes& ext_payload = {});
 		static void request_path(const Bytes& destination_hash);
 		static Bytes remote_status_handler(const Bytes& path, const Bytes& data, const Bytes& request_id, const Bytes& link_id, const Identity& remote_identity, double requested_at);
 		static Bytes remote_path_handler(const Bytes& path, const Bytes& data, const Bytes& request_id, const Bytes& link_id, const Identity& remote_identity, double requested_at);
@@ -459,7 +461,7 @@ namespace RNS {
 #endif
 		static void probe_request_handler(const Bytes& data, const Packet& packet);
 		static void path_request_handler(const Bytes& data, const Packet& packet);
-		static void path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id = {}, const Bytes& tag = {});
+		static void path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id = {}, const Bytes& tag = {}, const Bytes& ext_payload = {});
 		static bool from_local_client(const Packet& packet);
 		static bool is_local_client_interface(const Interface& interface);
 		static bool interface_to_shared_instance(const Interface& interface);

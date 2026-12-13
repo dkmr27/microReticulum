@@ -3993,7 +3993,7 @@ will announce it.
 :param on_interface: If specified, the path request will only be sent on this interface. In normal use, Reticulum handles this automatically, and this parameter should not be used.
 */
 ///*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface /*= {Type::NONE}*/, const Bytes& tag /*= {}*/, bool recursive /*= false*/) {
-/*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag /*= {}*/, bool recursive /*= false*/) {
+/*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag /*= {}*/, bool recursive /*= false*/, const Bytes& ext_payload /*= {}*/) {
 	Bytes request_tag;
 	if (!tag) {
 		request_tag = Identity::get_random_hash();
@@ -4005,9 +4005,14 @@ will announce it.
 	// From version 1.6.0, path requests always carry transport ID
 	Bytes path_request_data = destination_hash + _identity.hash() + request_tag;
 
+	// A relayed request carries the extension it arrived with, as Python RNS
+	// does: relaying never mines a stamp
+	if (ext_payload) {
+		path_request_data << ext_payload;
+	}
 	// If a stamped extension is ready, include it. Otherwise, queue
 	// for background stamp generation and re-dispatch once ready.
-	if (Type::Transport::STAMP_PRS) {
+	else if (Type::Transport::STAMP_PRS) {
 		Bytes material = destination_hash + request_tag;
 		auto cached = _pr_stamp_cache.find(material);
 		if (cached == _pr_stamp_cache.end()) {
@@ -4576,12 +4581,15 @@ static void remote_path_pack_rate_entry(MsgPack::Packer& p,
 				// (dst_hash|tid|tag|ext), where the extension payload is
 				// the marker, flags and a detached stamp
 				bool stamp_ok = false;
+				// A valid stamp extension, passed on when the request is relayed
+				Bytes valid_ext_payload;
 				if (Type::Transport::STAMPS_ENABLED) {
 					if (data.size() == Type::Identity::TRUNCATED_HASHLENGTH/8*3 + 2 + Type::Identity::STAMPLENGTH) {
 						Bytes ext_payload = data.right(2 + Type::Identity::STAMPLENGTH);
 						if (ext_payload.data()[0] == Type::Identity::EXTPAYLOADMARKER) {
 							Bytes stamp = ext_payload.mid(2);
 							stamp_ok = Cryptography::Stamps::stamp_valid(stamp, stamp_pr_cost(), destination_hash + tag_bytes);
+							if (stamp_ok) valid_ext_payload = ext_payload;
 							if (!stamp_ok) {
 								DEBUGF("Invalid or insufficient path request stamp for %s", destination_hash.toHex().c_str());
 							}
@@ -4611,7 +4619,8 @@ static void remote_path_pack_rate_entry(MsgPack::Packer& p,
 						from_local_client(packet),
 						packet.receiving_interface(),
 						requesting_transport_instance,
-						tag_bytes
+						tag_bytes,
+						valid_ext_payload
 					);
 				}
 				else {
@@ -4635,7 +4644,16 @@ static void remote_path_pack_rate_entry(MsgPack::Packer& p,
 	TRACE("Transport::probe_request_handler");
 }
 
-/*static*/ void Transport::path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id /*= {}*/, const Bytes& tag /*= {}*/) {
+/*static*/ void Transport::path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id /*= {}*/, const Bytes& tag /*= {}*/, const Bytes& ext_payload /*= {}*/) {
+	// What a relayed request carries: the stamp it arrived with, or for an
+	// unstamped one Python RNS's "relayed, unstamped" marker (flags 0xFF and
+	// a zero stamp) rather than a stamp mined here
+	Bytes relay_ext_payload = ext_payload;
+	if (!relay_ext_payload && Type::Transport::STAMP_PRS) {
+		uint8_t unstamped[2 + Type::Identity::STAMPLENGTH] = {Type::Identity::EXTPAYLOADMARKER, 0xFF};
+		relay_ext_payload = Bytes(unstamped, sizeof(unstamped));
+	}
+
 	TRACE("Transport::path_request");
 	bool should_search_for_unknown = false;
 	std::string interface_str;
@@ -4872,7 +4890,7 @@ TRACEF("announce_packet hops: %u", announce_packet.hops());
 					TRACEF("Transport::path_request: requesting path on interface %s", interface.toString().c_str());
 					// Use the previously extracted tag from this path request
 					// on the new path requests as well, to avoid potential loops
-					request_path(destination_hash, interface, tag, true);
+					request_path(destination_hash, interface, tag, true, relay_ext_payload);
 				}
 				else {
 					TRACEF("Transport::path_request: not requesting path on same interface %s", interface.toString().c_str());
@@ -4885,7 +4903,7 @@ TRACEF("announce_packet hops: %u", announce_packet.hops());
 		// client interfaces
 		DEBUGF("Forwarding path request for destination %s%s to local clients", destination_hash.toHex().c_str(), interface_str.c_str());
 		for (const Interface& interface : _local_client_interfaces) {
-			request_path(destination_hash, interface);
+			request_path(destination_hash, interface, tag, false, relay_ext_payload);
 		}
 	}
 	else {
