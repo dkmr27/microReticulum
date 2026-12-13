@@ -26,6 +26,11 @@ Note that the library currently in use for Ed25519 does not support generating k
 
 */
 
+#if defined(RRPTR_MCU_NRF52) || defined(RRPTR_MCU_ESP32)
+extern "C" bool rrptr_ed25519_verify(const uint8_t* signature, size_t signature_len,
+	const uint8_t* public_key, size_t public_key_len, const uint8_t* message, size_t message_len);  // Rrptr patch
+#endif
+
 namespace RNS { namespace Cryptography {
 
 	class Ed25519PublicKey {
@@ -50,6 +55,11 @@ namespace RNS { namespace Cryptography {
 		}
 
 		inline bool verify(const Bytes& signature, const Bytes& message) {
+#if defined(RRPTR_MCU_NRF52) || defined(RRPTR_MCU_ESP32)
+			// Rrptr patch: the board's faster check first, software if it does not find it valid
+			if (rrptr_ed25519_verify(signature.data(), signature.size(), _publicKey.data(), _publicKey.size(),
+					message.data(), message.size())) return true;
+#endif
 			return Ed25519::verify(signature.data(), _publicKey.data(), message.data(), message.size());
 		}
 
