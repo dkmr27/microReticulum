@@ -15,6 +15,8 @@
 #include "Stamps.h"
 
 #include "Hashes.h"
+
+#include <SHA256.h>
 #include "HKDF.h"
 #include "Random.h"
 #include "X25519.h"
@@ -84,6 +86,9 @@ namespace {
 	// Number of mining rounds between stop-condition checks, matching
 	// RNS.Stamps.STOP_CHECK_INTERVAL.
 	const uint32_t STOP_CHECK_INTERVAL = 64;
+
+	// The longest stamp mine_stamp() generates (RNS uses 14 and 32 bytes)
+	const uint8_t MAX_MINED_STAMP_LENGTH = 64;
 
 	// Bit length of a big-endian unsigned integer.
 	uint32_t be_bit_length(const uint8_t* data, size_t len) {
@@ -295,18 +300,35 @@ namespace {
 
 /*static*/ bool Stamps::mine_stamp(const Bytes& workblock, double cost, uint8_t size, const std::function<bool()>& should_stop, Bytes& stamp, double& value, uint32_t& rounds) {
 	if (cost < 0 || cost > STAMP_COST_CAP) return false;
+	if (size == 0 || size > MAX_MINED_STAMP_LENGTH) return false;
 	Bytes target = target_from_cost(cost);
 	// A target exceeding 256 bits accepts every digest
 	bool always_valid = (target.data()[0] != 0);
+	const uint8_t* limit = target.data() + 1;
+
+	// The workblock is the same for every attempt, so it is hashed once and
+	// each attempt continues from a copy of that state: one or two SHA-256
+	// blocks per attempt and no allocation, several times faster on a
+	// microcontroller than hashing workblock + stamp afresh. Any stamp that
+	// meets the target is valid, so after a random start the candidates count
+	// up rather than each being drawn from the RNG.
+	SHA256 base;
+	base.update(workblock.data(), workblock.size());
+	uint8_t candidate[MAX_MINED_STAMP_LENGTH];
+	memcpy(candidate, random(size).data(), size);
+	uint8_t digest[32];
 	rounds = 0;
-	stamp = random(size);
 	uint32_t since_check = 0;
 	while (true) {
-		if (always_valid || !be_less(target.data() + 1, sha256(workblock + stamp).data(), 32)) {
+		SHA256 attempt(base);
+		attempt.update(candidate, size);
+		attempt.finalize(digest, sizeof(digest));
+		if (always_valid || !be_less(limit, digest, sizeof(digest))) {
+			stamp = Bytes(candidate, size);
 			value = stamp_value(workblock, stamp);
 			return true;
 		}
-		stamp = random(size);
+		for (uint8_t i = 0; i < size && ++candidate[i] == 0; ++i) {}
 		++rounds;
 		if (++since_check >= STOP_CHECK_INTERVAL) {
 			since_check = 0;
