@@ -78,6 +78,16 @@ static const uint64_t TAB[256] = {
 	0x3e4a566ed, 0x3e759291b, 0x3ea0ecb6d, 0x3ecc64f31, 0x3ef7fb5b3, 0x3f23b0044,
 	0x3f4f83033, 0x3f7b746d2, 0x3fa784571, 0x3fd3b2d65 };
 
+#if defined(RRPTR_MCU_NRF52) || defined(RRPTR_MCU_ESP32)
+// Rrptr patch: the board's hardware SHA-256 (the nRF52840's CC310, the
+// ESP32's SHA engine). Tries up to count candidates for SHA-256(workblock +
+// candidate) <= limit (32 bytes, big-endian), counting candidate up from the
+// one given. Returns how many it tried, with *found set if the last one
+// tried met the limit; 0 if the hardware cannot do it, and software is used.
+extern "C" uint32_t rrptr_stamp_search(const uint8_t* workblock, size_t workblock_len,
+	uint8_t* candidate, uint8_t size, const uint8_t* limit, uint32_t count, bool* found);
+#endif
+
 using namespace RNS;
 using namespace RNS::Cryptography;
 
@@ -319,6 +329,37 @@ namespace {
 	uint8_t digest[32];
 	rounds = 0;
 	uint32_t since_check = 0;
+
+#if defined(RRPTR_MCU_NRF52) || defined(RRPTR_MCU_ESP32)
+	// Rrptr patch: in hardware while the board can, in batches so the stop
+	// condition is still checked. A stamp it finds is checked in software, so
+	// a hardware fault can cost time but never sends a bad stamp.
+	if (!always_valid) {
+		const uint32_t HARDWARE_BATCH = 256;
+		bool found = false;
+		uint32_t tried;
+		while ((tried = rrptr_stamp_search(workblock.data(), workblock.size(), candidate, size, limit, HARDWARE_BATCH, &found)) > 0) {
+			if (found) {
+				rounds += tried - 1;
+				SHA256 check(base);
+				check.update(candidate, size);
+				check.finalize(digest, sizeof(digest));
+				if (!be_less(limit, digest, sizeof(digest))) {
+					stamp = Bytes(candidate, size);
+					value = stamp_value(workblock, stamp);
+					return true;
+				}
+				// Not valid after all: carry on in software from the next one
+				for (uint8_t i = 0; i < size && ++candidate[i] == 0; ++i) {}
+				++rounds;
+				break;
+			}
+			rounds += tried;
+			if (should_stop()) return false;
+		}
+	}
+#endif
+
 	while (true) {
 		SHA256 attempt(base);
 		attempt.update(candidate, size);
