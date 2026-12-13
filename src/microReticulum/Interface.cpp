@@ -23,6 +23,10 @@
 #include <string.h>
 
 using namespace RNS;
+
+#if defined(RRPTR_MCU_NRF52)
+extern "C" void rrptr_out_of_memory(void);  // Rrptr patch: records the reset
+#endif
 using namespace RNS::Type::Interface;
 using namespace RNS::Utilities;
 
@@ -91,7 +95,9 @@ bool Interface::send_outgoing(const Bytes& data) {
     catch (const std::bad_alloc&) {
 		ERROR("Interface::send_outgoing: bad_alloc - OUT OF MEMORY");
 		// Critical OOM, restarting
-#if defined(ESP32)
+#if defined(RRPTR_MCU_NRF52)
+		rrptr_out_of_memory();  // Rrptr patch
+#elif defined(ESP32)
 		ESP.restart();
 #elif defined(ARDUINO_ARCH_NRF52) || defined(ARDUINO_NRF52_ADAFRUIT)
 		NVIC_SystemReset();
@@ -114,7 +120,9 @@ void Interface::handle_incoming(const Bytes& data) {
     catch (const std::bad_alloc&) {
 		ERROR("Interface::handle_incoming: bad_alloc - OUT OF MEMORY");
 		// Critical OOM, restarting
-#if defined(ESP32)
+#if defined(RRPTR_MCU_NRF52)
+		rrptr_out_of_memory();  // Rrptr patch
+#elif defined(ESP32)
 		ESP.restart();
 #elif defined(ARDUINO_ARCH_NRF52) || defined(ARDUINO_NRF52_ADAFRUIT)
 		NVIC_SystemReset();
