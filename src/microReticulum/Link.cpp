@@ -28,6 +28,8 @@
 #include "Cryptography/Stamps.h"
 #include "Utilities/OS.h"
 
+#include <string.h>
+
 #define MSGPACK_DEBUGLOG_ENABLE 0
 #include <MsgPack.h>
 
@@ -108,34 +110,85 @@ inline bool unpack_response_envelope(const Bytes& packed, Bytes& out_request_id,
     return true;
 }
 
-// Parse [float64(ts), bin(path_hash), <raw_payload>] -> ts, path_hash, remainder.
+// Read a msgpack number (float or integer) at pos as a double, moving pos past it.
+inline bool read_msgpack_number(const uint8_t* p, size_t size, size_t& pos, double& out) {
+    if (pos >= size) return false;
+    const uint8_t t = p[pos];
+    auto be = [&](size_t off, size_t len) -> uint64_t {
+        uint64_t v = 0;
+        for (size_t i = 0; i < len; i++) v = (v << 8) | p[pos + off + i];
+        return v;
+    };
+    size_t len;
+    if (t <= 0x7f)                { out = t; len = 1; }
+    else if (t >= 0xe0)           { out = (int8_t)t; len = 1; }
+    else if (t == 0xca) {
+        if (pos + 5 > size) return false;
+        uint32_t v = (uint32_t)be(1, 4); float f; memcpy(&f, &v, 4); out = f; len = 5;
+    }
+    else if (t == 0xcb) {
+        if (pos + 9 > size) return false;
+        uint64_t v = be(1, 8); double d; memcpy(&d, &v, 8); out = d; len = 9;
+    }
+    else if (t >= 0xcc && t <= 0xcf) {
+        len = 1 + ((size_t)1 << (t - 0xcc));
+        if (pos + len > size) return false;
+        out = (double)be(1, len - 1);
+    }
+    else if (t >= 0xd0 && t <= 0xd3) {
+        const size_t n = (size_t)1 << (t - 0xd0);
+        len = 1 + n;
+        if (pos + len > size) return false;
+        const uint64_t v = be(1, n);
+        if (n == 1)      out = (int8_t)v;
+        else if (n == 2) out = (int16_t)v;
+        else if (n == 4) out = (int32_t)v;
+        else             out = (double)(int64_t)v;
+    }
+    else return false;
+    pos += len;
+    return true;
+}
+
+// Parse [ts, bin(path_hash), <raw_payload>] -> ts, path_hash, remainder.
+// The timestamp may be any msgpack number: Python RNS sends a float, but other
+// implementations (MicroPython's time.time(), for one) send an integer, and
+// Python RNS accepts either.
 inline bool unpack_request_envelope(const Bytes& packed, ResourceRequest& request) {
     if (!packed || packed.size() < 2) return false;
-    MsgPack::Unpacker u;
-    u.feed(packed.data(), packed.size());
+    const uint8_t* p = packed.data();
+    const size_t size = packed.size();
+    size_t pos = 0;
 
-    if (!u.isArray()) return false;
-    const size_t n = u.unpackArraySize();
+    size_t n;
+    const uint8_t t = p[pos];
+    if ((t & 0xf0) == 0x90)  { n = t & 0x0f; pos += 1; }
+    else if (t == 0xdc) {
+        if (size < 3) return false;
+        n = ((size_t)p[1] << 8) | p[2]; pos += 3;
+    }
+    else return false;
     if (n < 3) return false;
 
-    const bool ts_is_float32 = u.isFloat32();
-    if (!ts_is_float32 && !u.isFloat64()) return false;
-    u.deserialize(request._requested_at);
+    if (!read_msgpack_number(p, size, pos, request._requested_at)) return false;
 
-    if (!u.isBin()) return false;
-    MsgPack::bin_t<uint8_t> ph;
-    u.deserialize(ph);
-    request._path_hash = Bytes(ph.data(), ph.size());
+    if (pos >= size) return false;
+    size_t bin_len;
+    const uint8_t bt = p[pos];
+    if (bt == 0xc4) {
+        if (pos + 2 > size) return false;
+        bin_len = p[pos + 1]; pos += 2;
+    }
+    else if (bt == 0xc5) {
+        if (pos + 3 > size) return false;
+        bin_len = ((size_t)p[pos + 1] << 8) | p[pos + 2]; pos += 3;
+    }
+    else return false;
+    if (pos + bin_len > size) return false;
+    request._path_hash = Bytes(p + pos, bin_len);
+    pos += bin_len;
 
-    MsgPack::Packer prefix;
-    prefix.packArraySize(n);
-    if (ts_is_float32) prefix.packFloat32(static_cast<float>(request._requested_at));
-    else               prefix.packFloat64(request._requested_at);
-    prefix.packBinary(ph.data(), ph.size());
-    const size_t cursor = prefix.size();
-    if (cursor > packed.size()) return false;
-
-    request._request_data = Bytes(packed.data() + cursor, packed.size() - cursor);
+    request._request_data = Bytes(p + pos, size - pos);
     return true;
 }
 
