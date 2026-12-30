@@ -1844,7 +1844,11 @@ TRACEF("path_request_conditions=%u", path_request_conditions);
 
 /*static*/ void Transport::add_packet_hash(const Bytes& packet_hash) {
 	//if (!_owner || !_owner.is_connected_to_shared_instance()) {
+#if defined(RNS_USE_FS) && RNS_PERSIST_HASHLIST
 		_packet_hashlist.put(packet_hash, {}, 0);
+#else
+		_packet_hashlist.put(packet_hash);
+#endif
 		//TRACEF("Transport::add_packet_hash: added packet hash=%s to hashlist", packet_hash.toHex().c_str());
 	//}
 }

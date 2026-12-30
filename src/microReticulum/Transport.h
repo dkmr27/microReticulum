@@ -24,7 +24,7 @@
 #if defined(RNS_USE_FS) && RNS_PERSIST_HASHLIST
 #include <microStore/FileStore.h>
 #else
-#include <microStore/HeapStore.h>
+#include "Utilities/HashRing.h"
 #endif
 
 #include <map>
@@ -97,9 +97,15 @@ namespace RNS {
 #if defined(RNS_USE_FS) && RNS_PERSIST_HASHLIST
 		using BytesStore = microStore::BasicFileStore<Utilities::Memory::ContainerAllocator<uint8_t>>;
 #else
-		using BytesStore = microStore::BasicHeapStore<Utilities::Memory::ContainerAllocator<uint8_t>>;
+		// microStore's HeapStore is no use here: when full it drops the entry
+		// that sorts first, not the oldest
+		using BytesStore = Utilities::HashRing;
 #endif
-		using PersistedBytesList = microStore::TypedKeyStore<Bytes, PathStore>;
+#if defined(RNS_USE_FS) && RNS_PERSIST_HASHLIST
+		using PersistedBytesList = microStore::TypedKeyStore<Bytes, BytesStore>;
+#else
+		using PersistedBytesList = BytesStore&;  // it is its own list
+#endif
 
 		class Callbacks {
 		public:
