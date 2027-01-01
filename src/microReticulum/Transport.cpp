@@ -3160,7 +3160,17 @@ TRACEF("path_announce_emitted=%lu", path_announce_emitted);
 				if ((Reticulum::transport_enabled() || for_local_client_link || from_local_client) && _link_table.count(packet.destination_hash()) > 0) {
 					TRACE("Handling link request proof...");
 					LinkEntry& link_entry = (*_link_table.find(packet.destination_hash())).second;
-					if (packet.receiving_interface() == link_entry._outbound_interface) {
+					// On a shared medium the next transport node's copy of this
+					// proof is heard here as well, and ours by the one before.
+					// These proofs are kept out of the packet hashlist, so the
+					// hop count is what tells such a copy from the proof: without
+					// this check, two nodes pass it back and forth without end.
+					// As in RNS, the first valid proof sets the hop count, since
+					// the path may have changed since the link request.
+					if (link_entry._validated && packet.hops() != link_entry._remaining_hops) {
+						DEBUGF("Link request proof for link %s has the wrong hop count, not transporting it.", packet.destination_hash().toHex().c_str());
+					}
+					else if (packet.receiving_interface() == link_entry._outbound_interface) {
 						try {
 							if (packet.data().size() == (Type::Identity::SIGLENGTH/8 + Type::Link::ECPUBSIZE/2) || packet.data().size() == (Type::Identity::SIGLENGTH/8 + Type::Link::ECPUBSIZE/2 + Type::Link::LINK_MTU_SIZE)) {
 								Bytes signalling_bytes;
@@ -3186,6 +3196,7 @@ TRACEF("path_announce_emitted=%lu", path_announce_emitted);
 										new_raw << packet.hops();
 										//p new_raw += packet.raw[2:]
 										new_raw << packet.raw().mid(2);
+										link_entry._remaining_hops = packet.hops();
 										link_entry._validated = true;
 										transmit(link_entry._receiving_interface, new_raw);
 									}
